@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "next_prompt": {
+      "command": "node",
+      "args": ["./server.mjs"],
+      "cwd": ".",
+      "tool_timeout_sec": 2
+    }
+  }
+}

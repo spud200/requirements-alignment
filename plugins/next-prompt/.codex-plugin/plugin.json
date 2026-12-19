@@ -1,0 +1,12 @@
+{
+  "name": "next-prompt",
+  "version": "0.3.0",
+  "description": "将需求校准生成的下一句建议展示为可编辑卡片，供用户复制或追加到当前对话草稿。",
+  "mcpServers": "./.mcp.json",
+  "interface": {
+    "displayName": "下一句建议",
+    "shortDescription": "预览和编辑下一句，再选择复制或填入当前对话草稿",
+    "category": "Productivity",
+    "capabilities": ["Interactive"]
+  }
+}

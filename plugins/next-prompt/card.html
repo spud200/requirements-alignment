@@ -1,0 +1,268 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>下一句建议</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --accent: light-dark(#14664f, #94ddbe);
+    --muted: light-dark(#58645f, #b4bcb9);
+    font: 14px/1.5 system-ui, "Microsoft YaHei", sans-serif;
+    color: light-dark(#202622, #ededeb);
+  }
+  * { box-sizing: border-box }
+  body { margin: 0; padding: 4px 8px }
+  main { display: flex; align-items: center; gap: 4px }
+  main[hidden] { display: none }
+  textarea {
+    flex: 1; min-width: 0; field-sizing: content; resize: none;
+    min-height: 29px; max-height: 176px; padding: 4px; overflow-wrap: anywhere;
+    font: inherit; color: inherit; background: transparent; border: 0; border-radius: 5px;
+  }
+  textarea::placeholder { color: var(--muted); opacity: 1 }
+  button {
+    flex: none; border: 0; border-radius: 6px; padding: 4px 8px;
+    font: 500 13px/20px system-ui, sans-serif; color: var(--muted);
+    background: light-dark(#f2f4f3, #323634); cursor: pointer;
+  }
+  #insert { color: var(--accent); background: light-dark(#e7f4ee, #203c31) }
+  button:disabled { opacity: .6; cursor: default }
+  button:hover:enabled { filter: brightness(.94) }
+  :focus-visible { outline: 1px solid var(--accent) }
+  #status { font-size: 12px; color: var(--muted) }
+  #status:empty { display: none }
+</style>
+</head>
+<body>
+<main>
+  <textarea id="draft" rows="1" disabled aria-label="下一句建议" title="按 Tab 采纳后可编辑"></textarea>
+  <button id="copy" disabled>复制</button>
+  <button id="insert" hidden disabled aria-label="追加到草稿" title="追加到当前草稿，由你发送">追加</button>
+</main>
+<div id="status" role="status"></div>
+<script>
+  const draft = document.querySelector("#draft");
+  const copy = document.querySelector("#copy");
+  const insert = document.querySelector("#insert");
+  const statusLine = document.querySelector("#status");
+  let host;
+  let received = false;
+  let requested = false;
+  let pending = false, stale = false, disposed = false;
+  let timer, expiryTimer, observer, ticket, expiresAt;
+  let checking, sequence = 2, skipTab = false;
+
+  function send(message) {
+    parent.postMessage({ jsonrpc: "2.0", ...message }, "*");
+  }
+
+  function supportsDraft(info) {
+    const caps = info.hostCapabilities;
+    if (!caps?.experimental?.["openai/message"] || !caps.message?.text) return false;
+    // Older hosts could advertise messaging before editable drafts existed.
+    const version = /^(\d{2})\.(\d{3,4})\./.exec(info.hostInfo?.version || "");
+    const recentBuild = version && (Number(version[1]) * 10000 + Number(version[2]) >= 261101);
+    return recentBuild || Array.isArray(info.hostContext?.["openai/occludingRects"]);
+  }
+
+  function currentText() {
+    return (draft.value || draft.placeholder).trim();
+  }
+
+  const autoSize = CSS.supports("field-sizing", "content");
+  function fit() {
+    if (autoSize) return;
+    draft.style.height = "auto";
+    draft.style.height = draft.scrollHeight + "px";
+  }
+  if (!autoSize) window.addEventListener("resize", fit);
+
+  function refresh() {
+    fit();
+    copy.disabled = stale || !currentText();
+    insert.disabled = requested || copy.disabled;
+  }
+
+  function expire() {
+    stale = true;
+    clearTimeout(expiryTimer);
+    copy.disabled = true;
+    insert.hidden = true;
+    draft.readOnly = true;
+    draft.removeAttribute("title");
+    statusLine.textContent = "建议已失效，请以最新进度为准";
+  }
+
+  function valid() {
+    if (disposed || stale || !received) return false;
+    if (Date.now() >= expiresAt) { expire(); return false; }
+    return true;
+  }
+
+  // No polling. Ask only on a user action, and never send the edited text for verification.
+  function applyIfCurrent(action) {
+    if (!valid() || checking || pending || !currentText()) return;
+    if (!ticket || !host.hostCapabilities?.serverTools) return action();
+    const id = ++sequence;
+    const original = currentText();
+    const timeout = setTimeout(() => finish(null), 1500);
+    function finish(status) {
+      if (checking?.id !== id) return;
+      clearTimeout(timeout);
+      checking = null;
+      if (!valid()) return;
+      if (status === "stale") return expire();
+      if (status !== "current") {
+        skipTab = true;
+        statusLine.textContent = "无法核实建议，请先核对当前进度";
+        return;
+      }
+      if (original === currentText()) {
+        statusLine.textContent = "";
+        action();
+      }
+    }
+    checking = {id, finish};
+    send({ id, method: "tools/call", params: {name:"check_next_prompt", arguments:{ticket}} });
+  }
+
+  function accept() {
+    if (!draft.placeholder) return;
+    draft.value = draft.placeholder;
+    draft.placeholder = "";
+    draft.removeAttribute("title");
+    draft.setSelectionRange(draft.value.length, draft.value.length);
+    refresh();
+  }
+
+  draft.addEventListener("keydown", event => {
+    if (event.key === "Tab" && !event.shiftKey && !event.altKey && !event.ctrlKey &&
+        !event.metaKey && !event.isComposing && draft.placeholder && !skipTab && !checking && valid()) {
+      event.preventDefault();
+      applyIfCurrent(() => { if (document.activeElement === draft) accept(); });
+    }
+  });
+  draft.addEventListener("input", () => {
+    if (!valid()) return;
+    draft.placeholder = "";
+    draft.removeAttribute("title");
+    copy.textContent = "复制";
+    statusLine.textContent = "";
+    refresh();
+  });
+  copy.addEventListener("click", () => applyIfCurrent(async () => {
+    accept();
+    const text = currentText();
+    try {
+      if (!host.hostCapabilities?.sandbox?.permissions?.clipboardWrite) throw new Error();
+      await navigator.clipboard.writeText(text);
+      if (!valid() || currentText() !== text) return;
+      copy.textContent = "已复制";
+      statusLine.textContent = "";
+      fit();
+    } catch {
+      if (!valid() || currentText() !== text) return;
+      draft.focus();
+      draft.select();
+      statusLine.textContent = "已选中，请手动复制";
+    }
+  }));
+  insert.addEventListener("click", () => applyIfCurrent(() => {
+    if (requested || insert.hidden || !currentText() || !supportsDraft(host)) return;
+    accept();
+    requested = true;
+    pending = true;
+    insert.disabled = true;
+    draft.readOnly = true;
+    insert.textContent = "追加中";
+    statusLine.textContent = "";
+    fit();
+    send({
+      id: 2, method: "ui/message",
+      params: {
+        role: "user", content: [{ type: "text", text: currentText() }],
+        _meta: { "openai/message": { target: "active", send: false } },
+      },
+    });
+    timer = setTimeout(() => {
+      pending = false;
+      if (!valid()) return;
+      draft.readOnly = false;
+      insert.hidden = true;
+      fit();
+      statusLine.textContent = "请检查输入框，必要时手动复制";
+    }, 3000);
+  }));
+
+  window.addEventListener("message", event => {
+    const msg = event.data;
+    if (disposed || event.source !== parent || msg?.jsonrpc !== "2.0") return;
+    if (msg.id === 1 && !host && msg.result) {
+      host = msg.result;
+      if (host.hostContext?.theme) document.documentElement.style.colorScheme = host.hostContext.theme;
+      send({ method: "ui/notifications/initialized", params: {} });
+      observer = new ResizeObserver(([entry]) => {
+        send({ method: "ui/notifications/size-changed", params: {
+          width: entry.borderBoxSize[0].inlineSize, height: Math.ceil(entry.borderBoxSize[0].blockSize),
+        } });
+      });
+      observer.observe(document.body);
+    } else if (host && msg.method === "ui/notifications/tool-result" && !received) {
+      const data = msg.params?.structuredContent;
+      const suggestion = data?.suggestion;
+      if (data?.status === "duplicate" || data?.status === "stale") {
+        received = true;
+        stale = true;
+        document.querySelector("main").hidden = true;
+        statusLine.textContent = data.status === "stale" ? "建议已失效" : "本轮已有建议";
+        return;
+      }
+      if (typeof suggestion !== "string" || !suggestion.trim()) {
+        statusLine.textContent = "没有可用建议";
+        return;
+      }
+      received = true;
+      ticket = data.ticket;
+      expiresAt = Number.isFinite(data.expiresAt) ? data.expiresAt : Date.now() + 900000;
+      draft.disabled = false;
+      draft.placeholder = suggestion;
+      if (!valid()) return;
+      expiryTimer = setTimeout(expire, expiresAt - Date.now());
+      insert.hidden = !supportsDraft(host);
+      statusLine.textContent = "";
+      refresh();
+    } else if (checking && msg.id === checking.id && !msg.method) {
+      checking.finish(msg.error || msg.result?.isError ? null : msg.result?.structuredContent?.status);
+    } else if (msg.id === 2 && pending && !msg.method) {
+      pending = false;
+      clearTimeout(timer);
+      if (!valid()) return;
+      const failed = msg.error || !msg.result || msg.result.isError;
+      statusLine.textContent = failed ? "未能追加，请复制建议" : "";
+      insert.hidden = Boolean(failed);
+      insert.textContent = "已追加";
+      insert.setAttribute("aria-label", "已追加到草稿");
+      draft.readOnly = false;
+      fit();
+    } else if (msg.method === "ui/resource-teardown") {
+      disposed = true;
+      observer?.disconnect();
+      checking?.finish(null);
+      clearTimeout(expiryTimer);
+      clearTimeout(timer);
+      send({ id: msg.id, result: {} });
+    }
+  });
+  if (parent !== window) {
+    send({ id: 1, method: "ui/initialize", params: {
+      protocolVersion: "2026-01-26", appInfo: { name: "next-prompt", version: "0.3.0" },
+      appCapabilities: { availableDisplayModes: ["inline"] },
+    } });
+  } else {
+    statusLine.textContent = "请在对话中打开此卡片";
+  }
+</script>
+</body>
+</html>

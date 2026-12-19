@@ -1,0 +1,12 @@
+{
+  "name": "requirements-alignment-local",
+  "interface": { "displayName": "需求校准" },
+  "plugins": [
+    {
+      "name": "next-prompt",
+      "source": { "source": "local", "path": "./plugins/next-prompt" },
+      "policy": { "installation": "AVAILABLE", "authentication": "ON_INSTALL" },
+      "category": "Productivity"
+    }
+  ]
+}

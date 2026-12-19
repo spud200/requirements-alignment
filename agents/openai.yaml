@@ -1,6 +1,6 @@
 interface:
   display_name: "需求校准"
-  short_description: "对复杂任务澄清需求与关键取舍，比对现成方案，明确增量优势并分阶段纠偏"
-  default_prompt: "使用 $requirements-alignment，依据当前任务和项目阶段选择所需步骤，沿用我已明确的需求，澄清影响结果的未决问题，在授权范围内推进并验证成果，交接时提供双份指导。"
+  short_description: "随任务进展校准需求，生成可验证的执行提示词和可选的下一句建议"
+  default_prompt: "使用 $requirements-alignment 校准需求，结合已有目标和实际进展，逐步问清本轮变化，更新执行提示词，并在需要我选择时给出可用的答句。"
 policy:
   allow_implicit_invocation: true
