@@ -1,0 +1,11 @@
+{
+  "name": "requirements-alignment-tests",
+  "private": true,
+  "scripts": {
+    "test": "node --test skill.mjs next-prompt.mjs card.mjs"
+  },
+  "devDependencies": {
+    "playwright-core": "1.66.1",
+    "yaml": "2.9.1"
+  }
+}

@@ -173,10 +173,23 @@ codex plugin list --marketplace requirements-alignment-local
 | [.agents/plugins/marketplace.json](.agents/plugins/marketplace.json) | Codex 本地插件市场配置 |
 | [plugins/next-prompt](plugins/next-prompt) | 可选插件的 MCP 服务和卡片界面 |
 | [tests/next-prompt.mjs](tests/next-prompt.mjs) | 插件服务的自动化测试 |
+| [tests/skill.mjs](tests/skill.mjs) | Skill 元数据、调用语、文档链接和插件安装路径检查 |
+| [tests/card.mjs](tests/card.mjs) | Chrome 中的卡片交互测试 |
 
-### 本地验证
+## 自动化测试
 
-在仓库根目录运行以下命令，可检查旧版调用兼容性、重复建议、跨任务隔离、过期处理及无效输入。测试只启动本地服务，不向对话发送消息。
+推送提交或新建、更新拉取请求时，GitHub Actions 会运行[测试工作流](.github/workflows/test.yml)。可以在[运行记录](https://github.com/spud200/requirements-alignment/actions/workflows/test.yml)中查看失败的用例，也可以点击 **Run workflow** 手动运行。
+
+本地运行完整测试需要 Node.js 24、npm 和 Google Chrome。在仓库根目录执行以下命令，测试依赖只安装在 `tests` 目录中。
+
+```sh
+npm ci --prefix tests --ignore-scripts --no-audit --no-fund
+npm test --prefix tests
+```
+
+测试会检查 Skill 文件、插件配置和本地 MCP 服务，并在无界面的 Chrome 中模拟卡片操作。剪贴板和对话输入框都由测试模拟，测试不会向真实对话发送消息。桌面端实际追加草稿的效果仍需在目标客户端验证。
+
+如果只想验证插件服务，可以跳过依赖安装和浏览器测试，直接运行以下命令。
 
 ```sh
 node --test tests/next-prompt.mjs
